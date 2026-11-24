@@ -310,3 +310,4 @@ details.card>summary{cursor:pointer}
 .legal-body ul{margin:0 0 12px;padding-left:22px}
 .legal-body li{margin-bottom:4px}
 .danger-zone{border-color:#f1bbbc}
+.spinner.sm{width:16px;height:16px;border-width:2px;flex:none}

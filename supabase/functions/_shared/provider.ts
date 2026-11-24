@@ -37,12 +37,15 @@ export interface Adapter {
   events(token: string, from: Date, to: Date, idx: ContactIndex): Promise<NormEvent[]>;
   /**
    * Emails to or from approved contacts. `recent` addresses are searched from `recentAfter`,
-   * `backfill` addresses (saved since the last sync) from `backfillAfter`. Messages whose id is in
-   * `skip` are not downloaded. At most `cap` messages; `more` says some were left for next time.
+   * `backfill` addresses (newly saved contacts) from `backfillAfter`. Messages found only by the recent
+   * search are not downloaded if their id is in `skip`; messages found by the backfill search are not
+   * downloaded if their id is in `backfillSkip` (already on the new contacts' timelines), so an email
+   * already saved for another contact is still added for the new one. At most `cap` messages; `more`
+   * says some were left for next time.
    */
   messages(token: string, q: {
     recent: string[]; recentAfter: Date; backfill: string[]; backfillAfter: Date;
-    skip: Set<string>; cap: number; account: string; idx: ContactIndex;
+    skip: Set<string>; backfillSkip: Set<string>; cap: number; account: string; idx: ContactIndex;
   }): Promise<{ messages: NormMessage[]; more: boolean }>;
   createEvent(token: string, ev: NewEvent): Promise<NormEvent | null>;
 }

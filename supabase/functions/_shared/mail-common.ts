@@ -62,7 +62,8 @@ export type ParsedMessage = {
 export type ThreadState = { last_message_at: string; message_count: number; dismissed_at: string | null; contact_ids: string[] };
 
 /** Folds newly synced messages into a thread's stored state. */
-export function foldThread(existing: ThreadState | null, msgs: ParsedMessage[]) {
+/** `alreadyCounted`: ids of messages in `msgs` that an earlier sync already counted in this thread. */
+export function foldThread(existing: ThreadState | null, msgs: ParsedMessage[], alreadyCounted: Set<string> = new Set()) {
   const sorted = [...msgs].sort((a, b) => a.at.localeCompare(b.at));
   const last = sorted[sorted.length - 1];
   const newer = !existing || new Date(last.at).getTime() > new Date(existing.last_message_at).getTime();
@@ -71,7 +72,7 @@ export function foldThread(existing: ThreadState | null, msgs: ParsedMessage[]) 
     newer,
     row: {
       contact_ids: contacts,
-      message_count: (existing?.message_count ?? 0) + msgs.length,
+      message_count: (existing?.message_count ?? 0) + msgs.filter(m => !existing || !alreadyCounted.has(m.id)).length,
       ...(newer ? {
         subject: last.subject, snippet: last.snippet, last_message_at: last.at, last_from: last.fromName,
         last_direction: last.direction, needs_reply: last.direction === 'inbound',

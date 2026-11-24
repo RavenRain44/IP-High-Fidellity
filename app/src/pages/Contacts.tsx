@@ -7,6 +7,11 @@ import { WorkspaceFields } from '../components/Fields';
 import { Icon } from '../components/Icon';
 import { initials } from '../components/AppShell';
 import { undoChange } from '../lib/audit';
+import { syncAccounts } from '../lib/accounts';
+
+/** How far back email is looked up for a newly added address (BACKFILL_DAYS in sync-core.ts). */
+const BACKFILL_DAYS = 90;
+type Recheck = { id: string; name: string; state: 'checking' | 'done' | 'error'; text: string };
 
 const CONTACT_SELECT = 'id,owner_id,team_id,visibility,full_name,title,company_id,priority,starred,notes,last_engagement_at,last_outreach_at,companies(id,name),contact_identities(id,kind,value)';
 
@@ -20,6 +25,28 @@ export function Contacts() {
   const list = (contacts.data ?? []).filter(c => !q || `${c.full_name} ${c.title ?? ''} ${companyName(c)}`.toLowerCase().includes(q.toLowerCase()));
   const selected = (contacts.data ?? []).find(c => c.id === selectedId) ?? null;
   const open = (id: string | null, edit = false) => setParams(id ? { c: id, ...(edit ? { edit: '1' } : {}) } : {});
+  const [recheck, setRecheck] = useState<Recheck | null>(null);
+  const [rechecks, setRechecks] = useState(0);
+
+  // New email addresses: look through past email for them now, instead of waiting for the next sync.
+  async function saved(id: string, name: string, newEmails: string[]) {
+    void contacts.reload(); open(id);
+    if (!newEmails.length) return;
+    setRecheck({ id, name, state: 'checking', text: `Checking your email from the last ${BACKFILL_DAYS} days for messages with ${name}…` });
+    const r = await syncAccounts();
+    if (r.error) { setRecheck({ id, name, state: 'error', text: `Couldn’t check email for ${name} right now (${r.error}). It will happen on the next automatic sync.` }); return; }
+    const results = r.results ?? [];
+    if (!results.length) { setRecheck(null); return; }
+    const added = results.reduce((n, x) => n + (x.messages ?? 0), 0);
+    const busy = results.some(x => x.skipped), failed = results.filter(x => x.error), more = results.some(x => x.warning?.startsWith('More'));
+    const text = failed.length && !added ? `Couldn’t check email for ${name}: ${failed[0].error}`
+      : busy && !added ? `A sync was already running. Past emails with ${name} will appear within a few minutes.`
+      : added ? `Email checked for ${name}: ${added} email${added === 1 ? '' : 's'} added to timelines.${more ? ' Older ones will be added on the next sync.' : ''}`
+      : `Email checked: no emails with ${name} in the last ${BACKFILL_DAYS} days.`;
+    setRecheck({ id, name, state: failed.length && !added ? 'error' : 'done', text });
+    setRechecks(n => n + 1);
+    void contacts.reload();
+  }
 
   return (
     <>
@@ -28,6 +55,13 @@ export function Contacts() {
         <button className="btn primary" onClick={() => open('new')}><Icon name="plus" size="sm" /> Add contact</button>
       </div>
       {contacts.error && <div className="alert error" role="alert">{contacts.error}</div>}
+      {recheck && (
+        <div className={`alert ${recheck.state === 'error' ? 'error' : recheck.state === 'done' ? 'ok' : 'info'}`} role="status" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          {recheck.state === 'checking' && <span className="spinner sm" aria-hidden="true" />}
+          <span className="grow">{recheck.text}</span>
+          {recheck.state !== 'checking' && <button className="btn sm" onClick={() => setRecheck(null)} aria-label="Dismiss">Dismiss</button>}
+        </div>
+      )}
       <div className={`split ${selectedId ? 'has-detail' : ''}`}>
         <section className="card list-pane" aria-label="Contact list">
           <input className="search" type="search" placeholder="Search contacts" value={q} onChange={e => setQ(e.target.value)} aria-label="Search contacts" />
@@ -43,9 +77,9 @@ export function Contacts() {
           )}
         </section>
         <section className="detail-pane">
-          {selectedId === 'new' ? <ContactForm onDone={id => { void contacts.reload(); open(id); }} onCancel={() => open(null)} />
-            : selected && editing ? <ContactForm contact={selected} onDone={id => { void contacts.reload(); open(id); }} onCancel={() => open(selected.id)} />
-            : selected ? <ContactDetail contact={selected} onEdit={() => open(selected.id, true)} onDeleted={() => { void contacts.reload(); open(null); }} onBack={() => open(null)} onChanged={() => void contacts.reload()} />
+          {selectedId === 'new' ? <ContactForm onDone={saved} onCancel={() => open(null)} />
+            : selected && editing ? <ContactForm contact={selected} onDone={saved} onCancel={() => open(selected.id)} />
+            : selected ? <ContactDetail key={`${selected.id}:${rechecks}`} contact={selected} onEdit={() => open(selected.id, true)} onDeleted={() => { void contacts.reload(); open(null); }} onBack={() => open(null)} onChanged={() => void contacts.reload()} />
             : <div className="card empty"><strong>Select a contact</strong>Or add a new one to start tracking a relationship.</div>}
         </section>
       </div>
@@ -53,7 +87,7 @@ export function Contacts() {
   );
 }
 
-function ContactForm({ contact, onDone, onCancel }: { contact?: Contact; onDone: (id: string) => void; onCancel: () => void }) {
+function ContactForm({ contact, onDone, onCancel }: { contact?: Contact; onDone: (id: string, name: string, newEmails: string[]) => void; onCancel: () => void }) {
   const sb = requireSupabase();
   const { user } = useAuth();
   const workspaces = useWorkspaces(user?.id, sb);
@@ -95,12 +129,19 @@ function ContactForm({ contact, onDone, onCancel }: { contact?: Contact; onDone:
         : await sb.from('contacts').insert(row).select('id').single();
       if (res.error) throw res.error;
       const id = res.data.id as string;
-      // Replace verified identities used to match emails, calls and texts.
-      await sb.from('contact_identities').delete().eq('contact_id', id);
-      const ids = [...emails.map(v => ({ contact_id: id, kind: 'email', value: v, verified: true })),
-        ...(f.phone.trim() ? [{ contact_id: id, kind: 'phone', value: f.phone.replace(/[^\d+]/g, ''), verified: true }] : [])];
-      if (ids.length) { const { error } = await sb.from('contact_identities').insert(ids); if (error) throw error; }
-      onDone(id);
+      // Update the identities used to match emails, calls and texts. Unchanged ones are kept as they are,
+      // so only addresses that are really new trigger a look back through past email.
+      const before = contact?.contact_identities ?? [];
+      const wanted = [...new Set(emails)].map(v => ({ kind: 'email', value: v }));
+      const phone = f.phone.replace(/[^\d+]/g, '');
+      if (phone) wanted.push({ kind: 'phone', value: phone });
+      const key = (i: { kind: string; value: string }) => `${i.kind}:${i.value.toLowerCase()}`;
+      const keep = new Set(wanted.map(key)), had = new Set(before.map(key));
+      const gone = before.filter(i => !keep.has(key(i))).map(i => i.id);
+      if (gone.length) { const { error } = await sb.from('contact_identities').delete().in('id', gone); if (error) throw error; }
+      const fresh = wanted.filter(i => !had.has(key(i)));
+      if (fresh.length) { const { error } = await sb.from('contact_identities').insert(fresh.map(i => ({ ...i, contact_id: id, verified: true }))); if (error) throw error; }
+      onDone(id, f.full_name.trim(), fresh.filter(i => i.kind === 'email').map(i => i.value));
     } catch (err) { setError(friendlyError(err)); setBusy(false); }
   }
 

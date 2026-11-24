@@ -215,26 +215,35 @@ export function googleAdapter(client: { id: string; secret: string }): Adapter {
 
     async messages(token, q) {
       // 1. Ids of matching messages (Gmail search does the contact filtering).
-      const queries = [...gmailQueries(q.recent, Math.floor(q.recentAfter.getTime() / 1000)), ...gmailQueries(q.backfill, Math.floor(q.backfillAfter.getTime() / 1000))];
-      const ids = new Map<string, string>();
-      for (const query of queries) {
+      const queries = [
+        ...gmailQueries(q.recent, Math.floor(q.recentAfter.getTime() / 1000)).map(query => ({ query, backfill: false })),
+        ...gmailQueries(q.backfill, Math.floor(q.backfillAfter.getTime() / 1000)).map(query => ({ query, backfill: true })),
+      ];
+      const ids = new Map<string, { recent: boolean; backfill: boolean }>();
+      let truncated = false;
+      for (const { query, backfill } of queries) {
         let page = '';
         do {
           const p = new URLSearchParams({ q: query, maxResults: '100', ...(page ? { pageToken: page } : {}) });
           const res = await gapi<{ messages?: { id: string; threadId: string }[]; nextPageToken?: string }>(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages?${p}`);
-          (res.messages ?? []).forEach(m => ids.set(m.id, m.threadId));
-          page = ids.size < q.cap * 2 ? res.nextPageToken ?? '' : '';
+          for (const m of res.messages ?? []) {
+            const hit = ids.get(m.id) ?? { recent: false, backfill: false };
+            if (backfill) hit.backfill = true; else hit.recent = true;
+            ids.set(m.id, hit);
+          }
+          page = res.nextPageToken ?? '';
+          if (page && ids.size >= q.cap * 2) { truncated = true; page = ''; }
         } while (page);
       }
-      // 2. Download only the new ones (newest first: Gmail lists newest first).
-      const todo = [...ids.keys()].filter(id => !q.skip.has(id));
+      // 2. Download only what isn't on the timeline yet (newest first: Gmail lists newest first).
+      const todo = [...ids].filter(([id, h]) => (h.backfill && !q.backfillSkip.has(id)) || (h.recent && !h.backfill && !q.skip.has(id))).map(([id]) => id);
       const fetched = await pool(todo.slice(0, q.cap), 6, id =>
         gapi<GMessage>(token, `https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`).catch(e => { if (needsReconnect(e)) throw e; return null; }));
       const messages = fetched
         .filter((m): m is GMessage => !!m && !(m.labelIds ?? []).some(l => l === 'SPAM' || l === 'TRASH' || l === 'DRAFT'))
         .map(m => ({ ...parseMessage(m, q.account, q.idx), text: messageText(m), link: threadLink(q.account, m.threadId) }))
         .filter(m => m.contactIds.length);
-      return { messages, more: todo.length > q.cap };
+      return { messages, more: truncated || todo.length > q.cap };
     },
 
     async createEvent(token, ev) {

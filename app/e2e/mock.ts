@@ -32,6 +32,7 @@ export function defaultBackend(): Backend {
       contacts: [
         contact('c1', 'Sarah Mitchell', ME.id, 30),
         contact('c2', 'Dan Ortiz', SAM, 3),
+        contact('c3', 'Priya Shah', ME.id, 10, { contact_identities: [{ id: 'i3', kind: 'email', value: 'priya@shah.test' }] }),
       ],
       promises: [
         { id: 'p1', owner_id: ME.id, title: 'Send revised drawings', due_on: daysAgo(2).slice(0, 10), contact_id: 'c1', status: 'open',
@@ -106,8 +107,10 @@ export async function mockSupabase(page: Page, opts: { signedIn?: boolean; backe
     if (table) {
       be.calls.push({ kind: 'rest', name: table, method: req.method(), body });
       let rows = (be.tables[table] ?? []) as Record<string, unknown>[];
-      const idEq = url.searchParams.get('id');
-      if (idEq?.startsWith('eq.')) rows = rows.filter(r => r.id === idEq.slice(3));
+      // Simple column=eq.value filters, like PostgREST.
+      for (const [col, val] of url.searchParams) {
+        if (val.startsWith('eq.') && rows.some(r => col in r)) rows = rows.filter(r => String(r[col]) === val.slice(3));
+      }
       const single = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object');
       if (req.method() !== 'GET') return json(single ? rows[0] ?? {} : rows, req.method() === 'POST' ? 201 : 200);
       if (single) return rows.length ? json(rows[0]) : json(null);

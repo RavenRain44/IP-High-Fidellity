@@ -52,6 +52,8 @@ export function validZone(tz: unknown): string | null {
 const DAY = 86_400_000;
 const MAX_MESSAGES = 150;       // per sync; later syncs pick up the rest
 const MAX_CHECK_EMAILS = 25;    // newest new emails checked for promises and meetings per sync
+const BACKFILL_DAYS = 90;       // how far back a newly added contact's email is looked up
+const FIRST_SYNC_DAYS = 30;     // how far back a newly connected account starts
 
 type Conn = { id: string; provider: ProviderId; account_email: string; scopes: string[]; last_synced_at: string | null; time_zone: string | null };
 // userDb is the signed-in user's own client; null for scheduled runs, which use server-only paths
@@ -159,16 +161,23 @@ async function syncConnection(ctx: Ctx, conn: Conn, a: Adapter) {
     const token = await accessToken(admin, ctx.key, conn.id, a.refresh, () => new ProviderError('No refresh token', 401, 'invalid_grant'));
     const contacts = await readContacts(ctx);
     const idx = buildContactIndex(contacts ?? []);
-    // Addresses saved since the last sync get their past 30 days of email, not just new mail.
-    const added = new Set((contacts ?? []).flatMap(c => (c.contact_identities ?? [])
-      .filter(i => i.kind === 'email' && (!conn.last_synced_at || new Date(i.created_at) > new Date(conn.last_synced_at)))
-      .map(i => i.value.trim().toLowerCase())));
+    // Addresses saved since the last sync get their past email, not just new mail. A lookup that didn't
+    // finish in one sync stays pending (sync_cursor.backfill_pending) until it does.
+    const { data: secret } = await admin.from('integration_secrets').select('sync_cursor').eq('connection_id', conn.id).maybeSingle();
+    const pending: string[] = Array.isArray(secret?.sync_cursor?.backfill_pending) ? secret.sync_cursor.backfill_pending : [];
+    const added = new Set([
+      ...(contacts ?? []).flatMap(c => (c.contact_identities ?? [])
+        .filter(i => i.kind === 'email' && conn.last_synced_at && new Date(i.created_at) > new Date(conn.last_synced_at))
+        .map(i => i.value.trim().toLowerCase())),
+      ...pending,
+    ].filter(e => idx.has(e)));
 
     // Time zone for reading "Tuesday at 2" in email: the calendar's own, else the browser's, else the last known.
     const timeZone = (a.canReadCalendar(conn.scopes) ? await a.timeZone(token) : null) ?? ctx.browserZone ?? conn.time_zone ?? 'UTC';
 
     const cal = a.canReadCalendar(conn.scopes) ? await syncCalendar(ctx, conn, a, token, idx, runStart) : null;
     const mail = a.canReadMail(conn.scopes) ? await syncMail(ctx, conn, a, token, idx, added, runStart, timeZone) : null;
+    if (mail) await admin.from('integration_secrets').update({ sync_cursor: { ...(secret?.sync_cursor ?? {}), backfill_pending: mail.pendingBackfill } }).eq('connection_id', conn.id);
     await admin.from('integration_connections').update({
       status: 'connected', last_synced_at: runStart.toISOString(), last_error: null, sync_started_at: null, time_zone: timeZone,
       // Only replace the last check's result when this sync actually checked something.
@@ -305,20 +314,27 @@ async function syncCalendar(ctx: Ctx, conn: Conn, a: Adapter, token: string, idx
 // ---------------------------------------------------------------------------------------
 async function syncMail(ctx: Ctx, conn: Conn, a: Adapter, token: string, idx: ContactIndex, added: Set<string>, runStart: Date, timeZone: string) {
   const emails = [...idx.keys()];
-  if (!emails.length) return { messages: 0, threads: 0, check: NO_CHECK, warning: 'Add email addresses to your contacts to see their emails here.' };
-  const backfillAfter = new Date(runStart.getTime() - 30 * DAY);
-  const recentAfter = conn.last_synced_at ? new Date(new Date(conn.last_synced_at).getTime() - 2 * 3600_000) : backfillAfter;
+  if (!emails.length) return { messages: 0, threads: 0, check: NO_CHECK, pendingBackfill: [] as string[], warning: 'Add email addresses to your contacts to see their emails here.' };
+  const backfillAfter = new Date(runStart.getTime() - BACKFILL_DAYS * DAY);
+  const recentAfter = conn.last_synced_at ? new Date(new Date(conn.last_synced_at).getTime() - 2 * 3600_000) : new Date(runStart.getTime() - FIRST_SYNC_DAYS * DAY);
   const recent = emails.filter(e => !added.has(e)), backfill = emails.filter(e => added.has(e));
   const since = backfill.length ? backfillAfter : recentAfter;
 
-  // Messages already on the timeline aren't downloaded again.
-  const skip = new Set<string>();
-  const { data: seen } = await ctx.admin.from('interactions').select('source_ref').eq('owner_id', ctx.userId).eq('source', a.mailSource).gte('occurred_at', since.toISOString()).limit(5000);
-  (seen ?? []).forEach(s => skip.add(String(s.source_ref).replace(/:[0-9a-f-]{36}$/, '')));
+  // Messages already on the timeline aren't downloaded again. For newly added contacts, only messages
+  // already on *their* timeline are skipped: one saved for someone else on the thread still counts for them.
+  const backfillContacts = new Set(backfill.flatMap(e => idx.get(e) ?? []));
+  const skip = new Set<string>(), backfillSkip = new Set<string>();
+  const { data: seen } = await ctx.admin.from('interactions').select('source_ref,contact_id').eq('owner_id', ctx.userId).eq('source', a.mailSource).gte('occurred_at', since.toISOString()).limit(10000);
+  for (const s of seen ?? []) {
+    const id = String(s.source_ref).replace(/:[0-9a-f-]{36}$/, '');
+    skip.add(id);
+    if (backfillContacts.has(s.contact_id)) backfillSkip.add(id);
+  }
 
-  const { messages: parsed, more } = await a.messages(token, { recent, recentAfter, backfill, backfillAfter, skip, cap: MAX_MESSAGES, account: conn.account_email, idx });
+  const { messages: parsed, more } = await a.messages(token, { recent, recentAfter, backfill, backfillAfter, skip, backfillSkip, cap: MAX_MESSAGES, account: conn.account_email, idx });
   const warning = more ? 'More email to catch up on next sync.' : undefined;
-  if (!parsed.length) return { messages: 0, threads: 0, check: NO_CHECK, warning };
+  const pendingBackfill = more ? backfill : [];
+  if (!parsed.length) return { messages: 0, threads: 0, check: NO_CHECK, pendingBackfill, warning };
 
   // Threads: fold new messages into what we already know.
   const byThread = new Map<string, NormMessage[]>();
@@ -331,7 +347,7 @@ async function syncMail(ctx: Ctx, conn: Conn, a: Adapter, token: string, idx: Co
     (data ?? []).forEach(t => prev.set(t.thread_id, t as ThreadState));
   }
   const threadRows = [...byThread].map(([tid, msgs]) => {
-    const { newer, row } = foldThread(prev.get(tid) ?? null, msgs);
+    const { newer, row } = foldThread(prev.get(tid) ?? null, msgs, skip);
     const latest = [...msgs].sort((x, y) => y.at.localeCompare(x.at))[0];
     return { owner_id: ctx.userId, connection_id: conn.id, thread_id: tid, synced_at: runStart.toISOString(), ...row,
       ...(newer || !prev.has(tid) ? { web_link: latest.link } : {}) };
@@ -350,7 +366,7 @@ async function syncMail(ctx: Ctx, conn: Conn, a: Adapter, token: string, idx: Co
 
   // Suggested promises and meetings from the newest new emails (one AI pass).
   const check = await checkEmails(ctx, conn, a, parsed, timeZone);
-  return { messages: parsed.length, threads: threadRows.length, check, warning };
+  return { messages: parsed.length, threads: threadRows.length, check, pendingBackfill, warning };
 }
 
 // ---------------------------------------------------------------------------------------
@@ -360,7 +376,9 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 async function checkEmails(ctx: Ctx, conn: Conn, a: Adapter, parsed: NormMessage[], timeZone: string): Promise<Check> {
   if (!ctx.anthropic) return { ...NO_CHECK, note: `${new Date().toISOString()}|Promise and meeting check is off: the AI key isn’t set on the server.` };
-  const review: EmailForReview[] = [...parsed].sort((x, y) => y.at.localeCompare(x.at)).slice(0, MAX_CHECK_EMAILS)
+  // Old mail found for a newly added contact isn't checked: commitments from months ago are usually settled.
+  const checkAfter = Date.now() - FIRST_SYNC_DAYS * DAY;
+  const review: EmailForReview[] = [...parsed].filter(m => new Date(m.at).getTime() >= checkAfter).sort((x, y) => y.at.localeCompare(x.at)).slice(0, MAX_CHECK_EMAILS)
     .map(m => ({ id: m.id, at: m.at, direction: m.direction, fromName: m.fromName, subject: m.subject, text: m.text }))
     .filter(e => e.text.length > 20);
   if (!review.length) return NO_CHECK;

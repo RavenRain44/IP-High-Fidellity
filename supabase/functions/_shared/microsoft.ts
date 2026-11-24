@@ -183,12 +183,12 @@ export function microsoftAdapter(client: { id: string; secret: string }): Adapte
 
       const found = new Map<string, MsMessage>();
       let more = false;
-      const run = async (kql: string, after: Date) => {
+      const run = async (kql: string, after: Date, skip: Set<string>) => {
         let next: string | undefined = `/me/messages?${new URLSearchParams({ $search: `"${kql}"`, $top: '50', $select: MSG_FIELDS })}`;
         while (next) {
           const res: { value?: MsMessage[]; '@odata.nextLink'?: string } = await graph(token, next);
           for (const m of res.value ?? []) {
-            if (m.isDraft || (m.parentFolderId && skipFolders.has(m.parentFolderId)) || q.skip.has(m.id)) continue;
+            if (m.isDraft || (m.parentFolderId && skipFolders.has(m.parentFolderId)) || skip.has(m.id)) continue;
             if (m.receivedDateTime && new Date(m.receivedDateTime) < after) continue;
             found.set(m.id, m);
           }
@@ -196,13 +196,13 @@ export function microsoftAdapter(client: { id: string; secret: string }): Adapte
           if (found.size >= q.cap && res['@odata.nextLink']) more = true;
         }
       };
-      for (const [list, after] of [[q.recent, q.recentAfter], [q.backfill, q.backfillAfter]] as const) {
+      for (const [list, after, skip] of [[q.recent, q.recentAfter, q.skip], [q.backfill, q.backfillAfter, q.backfillSkip]] as const) {
         for (const kql of outlookSearches(list, after)) {
-          try { await run(kql, after); }
+          try { await run(kql, after, skip); }
           catch (e) {
             // Some mailboxes reject grouped searches: fall back to one simple search per address.
             if (!(e instanceof GraphError) || e.status !== 400) throw e;
-            for (const email of list) await run(`participants:${email}`, after);
+            for (const email of list) await run(`participants:${email}`, after, skip);
             break;
           }
         }
