@@ -1,7 +1,10 @@
 import sys
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -38,11 +41,34 @@ class RuleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             database = Path(temp)/'temp.db'
             initialize(database)
-            with connect(database) as db:
+            with closing(connect(database)) as db:
                 tables = [r['name'] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
                 self.assertIn('contacts',tables)
                 self.assertIn('open_promises',tables)
                 self.assertIn('workspaces',tables)
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM workspaces').fetchone()[0],2)
+            with self.assertRaises(sqlite3.ProgrammingError):
+                db.execute('SELECT 1')
+
+    def test_initialization_closes_connection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / 'temp.db'
+            # Retain the handle so garbage collection cannot mask a missing close.
+            with closing(connect(database)) as db:
+                with patch('backend.store.connect', return_value=db):
+                    initialize(database)
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    db.execute('SELECT 1')
+
+    def test_initialization_closes_connection_on_schema_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / 'temp.db'
+            with closing(connect(database)) as db:
+                with patch('backend.store.connect', return_value=db), patch('backend.store.SCHEMA_PATH') as schema:
+                    schema.read_text.return_value = 'INVALID SQL;'
+                    with self.assertRaises(sqlite3.OperationalError):
+                        initialize(database)
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    db.execute('SELECT 1')
 
 if __name__ == '__main__': unittest.main()

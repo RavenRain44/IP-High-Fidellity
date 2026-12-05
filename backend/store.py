@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,5 +24,5 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
 
 
 def initialize(db_path: str | Path | None = None) -> None:
-    with connect(db_path) as con:
+    with closing(connect(db_path)) as con, con:
         con.executescript(SCHEMA_PATH.read_text(encoding='utf-8'))
