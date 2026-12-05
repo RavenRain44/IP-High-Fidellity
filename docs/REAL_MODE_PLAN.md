@@ -1,9 +1,9 @@
 # LuMaCo real mode: architecture and rollout
 
-LuMaCo now has two modes on one site:
+The source and build support two modes on one site. This is an implementation inventory and rollout plan, not confirmation of a live deployment or production readiness:
 
 - **Demo mode** (`/demo/`): the existing prototype in `frontend/`, unchanged. Fictional data in the browser, simulated integrations. Reached from the welcome page with **Try the demo**.
-- **Normal mode** (`/`): the real product in `app/`. Real accounts, a real database, real integrations, real recording.
+- **Normal mode** (`/`): the real-product implementation in `app/`, backed by Supabase Auth, database, Storage and Edge Functions. Accounts, integrations and recording require service configuration and live verification; source presence is not proof that a hosted flow works.
 
 ## Decisions
 
@@ -13,11 +13,11 @@ LuMaCo now has two modes on one site:
 | Auth, database, storage, server code | Supabase (Postgres, Auth, Storage, Edge Functions) | Free tier, row-level security enforces privacy in the database itself |
 | Website hosting | Cloudflare Pages (`lumaco-bvs.pages.dev`, custom domain later) | Free, global CDN, builds from GitHub |
 | Mobile | Installable web app (PWA) from the same site | Free, no app stores; same codebase |
-| Sign-in | Google, Microsoft, email + password | Google/Microsoft sign-in is also the path to connecting Gmail/Outlook |
+| Sign-in | Google, Microsoft, email + password | Supabase Auth sign-in; mailbox/calendar connection is a separate OAuth flow |
 | Email + calendar | Gmail + Google Calendar; Outlook + calendar via Microsoft Graph | First release |
-| Speech-to-text | Deepgram (speaker labels) | About $0.26 per audio hour; $200 starter credit |
+| Speech-to-text | Deepgram (speaker labels) | Provider account required; confirm current pricing |
 | Notes, contacts, promises | Claude via the Anthropic API, called only from Edge Functions | Replaces the demo's rule-based extraction |
-| Phone calls / SMS | Twilio business number (calls forwarded/recorded, SMS sent/received through it) | The only reliable way; phones don't let apps read normal call logs or texts |
+| Phone calls / SMS | Proposed Twilio business-number integration | Not evidence of access to a device's ordinary call logs or texts |
 | Meetings | Record in-person and phone meetings on the computer or phone | Builds on the demo's Capture flow |
 
 ## Accounts and teams
@@ -40,16 +40,20 @@ LuMaCo now has two modes on one site:
 
 | Integration | Flow | Server pieces |
 | --- | --- | --- |
-| Google | OAuth with `gmail.readonly` + `calendar.readonly`; refresh token stored server-side | `oauth-google` callback, `sync-google` (Gmail history + Calendar incremental sync), Gmail push via Pub/Sub later |
-| Microsoft | OAuth (Microsoft identity platform) with `Mail.Read`, `Calendars.Read`, `offline_access` | `oauth-microsoft` callback, `sync-microsoft` (Graph delta queries), Graph change notifications later |
+| Google | `google-connect` OAuth with `gmail.readonly` + `calendar.readonly`; optional calendar write permission | `accounts-sync` via `_shared/google.ts` and `_shared/sync-core.ts`: Gmail contact/date searches and bounded Calendar event-window polling |
+| Microsoft | `microsoft-connect` OAuth with `Mail.Read`, `Calendars.Read`, `offline_access`; optional calendar write permission | `accounts-sync` via `_shared/microsoft.ts` and `_shared/sync-core.ts`: Outlook contact/date searches and Calendar view-window polling |
 | Recording | Browser/phone microphone → upload to private Storage bucket → transcribe → delete audio by default | `transcribe` (Deepgram), `extract-notes` (Claude) |
-| Twilio | Buy a number; inbound/outbound calls bridged and recorded with consent prompt; SMS webhooks | `twilio-voice`, `twilio-sms` webhooks |
+| Twilio (proposed) | Business-number calls and SMS, subject to implementation and consent requirements | Proposed `twilio-voice`, `twilio-sms` webhooks; not established as working here |
+
+Google/Microsoft tokens are encrypted server-side in `integration_secrets`; `_shared/tokens.ts` decrypts and refreshes access tokens and retains rotated refresh tokens. `calendar-add` uses the provider adapters for confirmed event creation. Current synchronization is polling with deduplication and contact backfill, **not** Gmail history cursors, Calendar sync tokens or Microsoft Graph delta queries. Those incremental protocols, Gmail Pub/Sub and Graph change notifications are future work, not implemented capabilities asserted by this plan.
 
 Only **approved contacts** create relationship history, promises or reports (product rule). Everything else is sorted but not tracked.
 
-## Rollout
+## Rollout and source inventory
 
-1. **Foundation** (this change): `app/` scaffold, welcome/sign-in/sign-up/reset/onboarding, app shell, teams + invites UI, database schema + RLS, demo at `/demo/`, PWA, Cloudflare config, setup guide.
+“Built” below means code exists, not that live services or production behavior have been verified. The numbered phases are historical planning categories; later entries already contain implementation and should not be rebuilt from scratch.
+
+1. **Foundation** (implemented source): `app/`, welcome/sign-in/sign-up/reset/onboarding, app shell, teams + invites UI, database schema + RLS, demo at `/demo/`, PWA, Cloudflare config, setup guide.
 2. **Contacts and capture**: real contacts/companies/projects CRUD, Capture panel with real recording, Deepgram transcription, Claude note extraction, review screen, project files.
 3. **Google + Microsoft**: OAuth connect/disconnect, initial sync, incremental sync, approved-contact matching, Needs Attention + Open Promises from real data. *Built: Google (`google-connect`) and Microsoft (`microsoft-connect`), synced by `accounts-sync` and written to by `calendar-add` through provider adapters in `supabase/functions/_shared/`. Background sync: a `pg_cron` job (`lumaco-accounts-sync`, every 10 minutes) calls `accounts-sync` with the `SYNC_CRON_SECRET` header, and each account syncs about every 30 minutes even when nobody has LuMaCo open. The job reads `project_url` and `sync_cron_secret` from Supabase Vault; the function secret `SYNC_CRON_SECRET` must match the Vault value. Opening the dashboard still syncs right away when the last sync is over 15 minutes old.*
 4. **Twilio**: business number, call recording with consent, SMS, call-duration engagement rule (>2:00).
@@ -69,15 +73,13 @@ See `docs/REAL_MODE_SETUP.md` for step-by-step instructions. You create these ac
 2. Cloudflare account (free) connected to the GitHub repo
 3. Google Cloud project with an OAuth client (free)
 4. Microsoft Entra (Azure) app registration (free)
-5. Deepgram API key ($200 free credit)
+5. Deepgram API key (confirm current pricing)
 6. Anthropic API key (pay as you go)
-7. Twilio account and number (about $1.15/month per number plus per-minute/message usage)
+7. Twilio account and number for the proposed integration (confirm current pricing)
 
 ## Limits to know before launch
 
-- **Gmail**: `gmail.readonly` is a *restricted* scope. In Google's "testing" mode, up to 100 named test users can connect right away. Going public requires Google's verification and an annual third-party security assessment (CASA), which can cost money. Calendar-only is a *sensitive* scope with a lighter review.
-- **Microsoft**: personal Outlook accounts work immediately. Many company tenants require an IT admin to approve the app; publisher verification makes this smoother.
-- **Twilio/US texting**: business SMS to US numbers requires A2P 10DLC brand and campaign registration (small one-time and monthly fees) before messages deliver reliably.
-- **Recording consent**: some US states require all-party consent. The app asks for a consent confirmation before every recording and plays/announces it on Twilio calls.
-- **PWA on iPhone**: recording works while the app is open; iOS does not allow recording in the background from a web app.
-- **Free tiers**: Supabase free projects pause after a week of inactivity and have 500 MB database / 1 GB storage limits. Fine for a pilot; upgrade ($25/month) before real customers.
+- **Google/Microsoft**: verify current scope-review, consent, testing-user and tenant-admin requirements with the providers. Do not assume a personal or work account can connect just because the source supports it.
+- **Twilio**: verify applicable messaging registration and consent requirements before implementing or enabling business calls/SMS. This plan does not establish working Twilio webhooks or call announcements.
+- **Recording**: verify applicable consent requirements and actual device/browser behavior. Source for a recording flow does not prove background recording or live transcription works on a phone.
+- **Service limits**: confirm current quotas, retention, inactivity policies and costs for every provider. Free-tier configuration is not evidence of suitability for a pilot or production.

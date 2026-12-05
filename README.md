@@ -1,17 +1,17 @@
 # LuMaCo — developer handoff
 
-**Status: interactive prototype + separate local backend scaffold, NOT a production app.**
+**Status: preserved interactive demo plus a separate real-product implementation; live operation and production readiness are not verified here.**
 
 This repository packages the latest LuMaCo Navy & Champagne Gold prototype into maintainable frontend files while preserving its existing user experience, including the LMC logo, Smart Email, Needs Attention, Open Promises, Contacts, Companies, Projects, automation lab, meeting briefings and Manager View. It includes the prior company-name and sender-name contrast fixes.
 
-The existing UI is functional **with simulated information** and persists demo edits in `localStorage` (`lumaco_prototype_v3`). The separate Python/SQLite API is a starting point for future work; **the browser UI is not yet connected to this API**. None of the phone, SMS, Gmail, Outlook, Calendar, AI, transcription, OAuth, or secure multiuser features are live.
+The demo UI in `frontend/` uses **simulated information** and persists demo edits in `localStorage` (`lumaco_prototype_v3`). The separate Python/SQLite API is a demonstration scaffold; **the demo UI is not connected to this API**. These limitations do not describe `app/`, which uses Supabase rather than the Python API.
 
 ## Two modes: demo and normal
 
-- **Demo mode** — this prototype (`frontend/`), simulated data and integrations. Run it as described below, or open `/demo/` on the deployed site.
-- **Normal mode** — the real product in `app/` (React + TypeScript + Supabase): real accounts with Google, Microsoft or email sign-in, standalone or team workspaces, and a privacy-enforcing database. Plan: [docs/REAL_MODE_PLAN.md](docs/REAL_MODE_PLAN.md). Setup: [docs/REAL_MODE_SETUP.md](docs/REAL_MODE_SETUP.md).
+- **Demo mode** — the prototype (`frontend/`), simulated data and integrations. Run it as described below; the app build also packages it at `/demo/`.
+- **Normal mode** — the real-product implementation in `app/` (React + TypeScript + Supabase). Source includes Google/Microsoft/email sign-in, workspaces and database privacy policies, plus Google/Microsoft account connection, encrypted server-side tokens, refresh and email/calendar polling. Provider configuration, deployment and live behavior still need verification; source presence is not proof of a working hosted service. Plan: [docs/REAL_MODE_PLAN.md](docs/REAL_MODE_PLAN.md). Setup: [docs/REAL_MODE_SETUP.md](docs/REAL_MODE_SETUP.md).
 
-## Run locally (Python 3.10+, no packages to install)
+## Run the demo locally (Python 3.10+, no packages to install)
 
 1. Extract the ZIP and open a terminal in this folder.
 2. Run:
@@ -108,8 +108,8 @@ Do not attempt to deploy this service unchanged or share it over a public networ
 
 ## What to do next
 
-Read [docs/PRODUCTION_ROADMAP.md](docs/PRODUCTION_ROADMAP.md) first. The next milestone should be authentic user/workspace authorization, a secure shared data store, consistent ownership rules, contact identity matching, and one live OAuth email/calendar integration. Do **not** assume ordinary SMS or phone history can be automatically retrieved from every device.
+Continue the existing `app/` implementation using [docs/REAL_MODE_PLAN.md](docs/REAL_MODE_PLAN.md) and [docs/REAL_MODE_SETUP.md](docs/REAL_MODE_SETUP.md). Verify provider configuration and end-to-end operation before treating integrations as live. The older [docs/PRODUCTION_ROADMAP.md](docs/PRODUCTION_ROADMAP.md) describes the demo-era roadmap, not the current app inventory. Do **not** assume ordinary SMS or phone history can be automatically retrieved from every device.
 
 ## Verification
 
-Python unit tests and the Node script-render smoke test pass in this development environment; the local API was also exercised with fictional records. A full graphical browser navigation test was blocked by sandbox browser policy, so manually test the UI in Chrome/Edge before using this as a handoff milestone.
+Demo preservation checks are `python -m unittest discover -s tests -v`, `node tests/frontend-smoke.cjs` and `node tests/smoke-workflows.cjs`. App checks are `node app/tests/db-privacy.test.mjs .` (from the repo root), `npm --prefix app run build` and `npm --prefix app run test:e2e`. The build includes TypeScript checking and copies the demo to `app/dist/demo/`. Browser tests require an installed Playwright Firefox and use a fake Supabase, with a fresh Vite server bound only to `127.0.0.1`. These checks do not verify live OAuth, deployed functions or production readiness.
