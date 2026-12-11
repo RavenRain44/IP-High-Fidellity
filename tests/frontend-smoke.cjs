@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const html = fs.readFileSync(path.join(root,'frontend','index.html'),'utf8');
 // km-*.js are browser DOM enhancers (need a real DOM); only the numbered app scripts run here.
 const scriptNames = [...html.matchAll(/<script defer src="\.\/scripts\/(\d[^"]+)"/g)].map(x=>x[1]);
-if (scriptNames.length !== 11) throw Error(`Expected 11 script files, found ${scriptNames.length}`);
+if (scriptNames.length !== 12) throw Error(`Expected 12 script files, found ${scriptNames.length}`);
 const elements = Object.fromEntries(['app','overlay','toasts'].map(id=>[id,{innerHTML:'',appendChild(){}}]));
 const listeners = {};
 const store = new Map();
@@ -36,4 +36,5 @@ check('contacts','Sarah Mitchell');
 check('companies','Meridian Builders');
 check('manager','Team Dashboard');
 check('integrations','Microsoft Outlook');
+check('forecast','My Forecast');
 console.log('PASS: scripts load in order and all primary screens render in simulated DOM');

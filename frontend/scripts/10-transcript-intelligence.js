@@ -26,17 +26,20 @@ const TI_TOPICS = {
        detail:'On our side, the equipment clearances in the mechanical room still need to be confirmed.',
        promise:'I\'ll send the updated schedule and the revised drawing package by Friday.',
        decision:'That works. Let\'s keep the coordination meeting on the calendar for next Tuesday.',
-       note:'the revised drawing package is the open item and the mechanical room clearances still need to be confirmed'},
+       note:'the revised drawing package is the open item and the mechanical room clearances still need to be confirmed',
+       money:'Good news: the board picked your team. The budget is now $2.8 million and we plan to start in {start}, running about 12 months.'},
   pr2:{concern:'We\'re worried the equipment delivery date has slipped. The rooftop units are the long-lead items.',
        detail:'If the units arrive late, we will need to resequence the crane day.',
        promise:'I\'ll confirm the revised delivery date with the supplier by Thursday.',
        decision:'Agreed. Let\'s hold the current install sequence until the date is confirmed.',
-       note:'the rooftop units are now the long-lead items and the delivery date may have slipped'},
+       note:'the rooftop units are now the long-lead items and the delivery date may have slipped',
+       money:'The change order puts the contract at $690,000.'},
   pr3:{concern:'We need the owner requirements pinned down before design moves forward.',
        detail:'The tenant layout for the second floor is still changing, so please flag anything that depends on it.',
        promise:'I\'ll send a short summary of the owner requirements by Monday.',
        decision:'Sounds good. Let\'s schedule a design workshop for later this month.',
-       note:'the owner requirements need to be locked before design moves forward and the second-floor layout is still changing'}
+       note:'the owner requirements need to be locked before design moves forward and the second-floor layout is still changing',
+       money:'Please send us a proposal. The early budget is about $2.1 million.'}
 };
 const TI_DEFAULT_TOPIC = {concern:'We need a clear next step on the open items.', detail:'Timing is the main thing we are watching.',
   promise:'I\'ll send a recap with next steps by Friday.', decision:'That works. Let\'s check in again next week.', note:'the open items need a clear next step'};
@@ -54,7 +57,10 @@ function tiSimulateTranscript({mode, event, seconds}){
       t(.18)+(c?.name||'Guest')+': Sure. '+topic.concern];
     if(other) lines.push(t(.36)+other.name+': '+topic.detail);
     lines.push(t(.55)+'You: Understood. '+topic.promise,
-      t(.75)+(c?.name||'Guest')+': '+topic.decision,
+      t(.75)+(c?.name||'Guest')+': '+topic.decision);
+    // What was said about money and timing; 12-forecast.js proposes forecast updates from it.
+    if(topic.money) lines.push(t(.84)+(c?.name||'Guest')+': '+topic.money.replace('{start}', new Date(2000,(new Date().getMonth()+4)%12,1).toLocaleDateString('en-US',{month:'long'})));
+    lines.push(
       t(.92)+'You: Great. I\'ll follow up by email with the details.');
     return lines.join('\n');
   }

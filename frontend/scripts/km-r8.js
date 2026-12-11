@@ -19,7 +19,7 @@
   }
   function title(sec){var h=sec.querySelector('.km-head h2')||sec.querySelector('.section-title h2');return h?h.textContent.trim():''}
   function collapsibles(){
-    document.querySelectorAll('#app .km-record>.profile-section:not(.km-highlights):not([data-km-col])').forEach(function(sec){
+    document.querySelectorAll('#app .km-record>.profile-section:not(.km-highlights):not(.fc-pursuit):not([data-km-col])').forEach(function(sec){
       var head=sec.querySelector(':scope>.section-title');sec.setAttribute('data-km-col','1');
       if(!head){var w=sec.firstElementChild;head=w&&w.querySelector(':scope>.section-title:first-child');if(head)w.classList.add('km-headwrap')}
       if(!head)return;head.classList.add('km-head');

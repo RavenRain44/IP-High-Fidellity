@@ -3,7 +3,8 @@
 //
 // Each project gets a "file" assembled automatically from everything already linked to it:
 // reviewed meeting and voice notes (09/10), calls, meetings and other timeline activity,
-// emails, calendar events, Open Promises, and documents/opportunities from Insights (08).
+// emails, calendar events, Open Promises, and documents from Insights (08) and the
+// forecast stage and value (12).
 // Nothing is copied: the file is rebuilt from the source records on every render, so it
 // updates as soon as a new note, email or integration event is filed against the project.
 //
@@ -61,13 +62,13 @@ function pfFile(p){
   let x = pfExtra(), entries = pfEntries(p);
   let promises = state.promises.filter(q=>q.projectId===p.id && q.status==='Open').sort((a,b)=>(a.due||'').localeCompare(b.due||''));
   let docs = (x.documents||[]).filter(d=>d.projectId===p.id);
-  let opp = (x.opportunities||[]).find(o=>o.projectId===p.id);
+  let pu = p.pursuit && p.pursuit.stage!=='lost' ? p.pursuit : null;
   let people = [...new Set([...(p.contactIds||[]), ...entries.flatMap(e=>e.people||[])])].filter(id=>contact(id));
   let latest = entries[0];
   let upcoming = (state.calendar||[]).filter(e=>e.date>today() && e.status==='Scheduled' && (e.projectId===p.id || ((p.contactIds||[]).includes(e.contactId) && pfMentions(p,e.title))))
     .sort((a,b)=>a.date.localeCompare(b.date))[0];
   let brief = entries.find(e=>e.type==='Meeting notes'||e.type==='Voice notes'||e.type==='Meeting') || latest;
-  return {p, entries, promises, docs, opp, people, latest, upcoming, brief, updated:latest?.sort||0};
+  return {p, entries, promises, docs, pu, people, latest, upcoming, brief, updated:latest?.sort||0};
 }
 // Projects for a contact: linked directly, or through any record that involves them.
 function pfProjectsFor(c){
@@ -101,7 +102,7 @@ function pfSection(c){
     '<article class="pf-file" aria-label="Project file: '+esc(p.name)+'">'+
       '<header class="pf-head">'+
         '<div><div class="company-name">'+esc(co?.name||'')+'</div><h3>'+esc(p.name)+'</h3>'+
-        '<div class="pill-line"><span class="pill blue">'+esc(p.status)+'</span><span class="pill gold">'+icon('sparkle','sm')+' '+esc(updatedLabel)+'</span>'+(f.opp?'<span class="pill neutral">Opportunity: '+esc(f.opp.stage)+(f.opp.value?' · $'+Number(f.opp.value).toLocaleString():'')+'</span>':'')+'</div></div>'+
+        '<div class="pill-line"><span class="pill blue">'+esc(p.status)+'</span><span class="pill gold">'+icon('sparkle','sm')+' '+esc(updatedLabel)+'</span>'+(f.pu?'<span class="pill neutral">Forecast: '+esc(fcStage(f.pu.stage).short)+(f.pu.value?' · '+fcMoney(f.pu.value):'')+'</span>':'')+'</div></div>'+
         '<div class="pf-progress"><span>'+esc(p.progress??0)+'%</span><div class="progress"><b style="width:'+Number(p.progress||0)+'%"></b></div></div>'+
       '</header>'+
       '<div class="pf-brief"><strong>Latest</strong><p>'+esc(f.brief?.text || p.description || 'No summary yet.')+'</p>'+

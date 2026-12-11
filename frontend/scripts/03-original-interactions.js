@@ -38,7 +38,7 @@ if(a==='meeting-back'){ui.meetingStage='choose';renderModal();return}
 if(a==='meeting-capture'){if(ui.meetingKind==='live'&&!ui.meetingConsent){toast('Check the participant-consent acknowledgement before simulating live meeting capture.');return}ui.meetingRecorded=true;renderModal();toast('Simulated capture complete. No audio was recorded.');return}
 if(a==='meeting-review'){ui.meetingStage='review';renderModal();return}
 if(a==='meeting-record-back'){ui.meetingStage='record';renderModal();return}
-if(a==='confirm-reset'){state=seed();ui.page='dashboard';ui.modal=null;ui.selectedContact='c1';ui.selectedCompany='co1';ui.selectedProject='pr1';ui.selectedMail='m1';persist();render();toast('Fictional demo reset.');return}
+if(a==='confirm-reset'){state=seed();globalThis.seedEnhance?.();ui.page='dashboard';ui.modal=null;ui.selectedContact='c1';ui.selectedCompany='co1';ui.selectedProject='pr1';ui.selectedMail='m1';persist();render();toast('Fictional demo reset.');return}
 if(a==='reset-demo'){openModal('reset');return}
 if(a==='export-demo'){const b=new Blob([JSON.stringify(state,null,2)],{type:'application/json'});const url=URL.createObjectURL(b);const aa=document.createElement('a');aa.href=url;aa.download='lumaco-demo-export.json';document.body.appendChild(aa);aa.click();aa.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('JSON demo export prepared.');return}
 if(a==='import-demo'){document.getElementById('import-file')?.click();return}

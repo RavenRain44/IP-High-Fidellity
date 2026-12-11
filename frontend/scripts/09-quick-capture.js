@@ -106,6 +106,7 @@ function qcReset(){
   clearInterval(qc.timer);
   qc.stream?.getTracks().forEach(t=>t.stop());
   if(qc.blobUrl) URL.revokeObjectURL(qc.blobUrl);
+  if(typeof fcSkipped!=='undefined') fcSkipped.clear();
   Object.assign(qc,{open:false,mode:null,stage:'capture',eventId:null,consent:false,recorder:null,stream:null,chunks:[],blob:null,blobUrl:null,mime:'',recording:false,simulated:false,startedAt:0,seconds:0,timer:null,notes:'',title:'',titleEdited:false,selected:[],projectId:'',draft:null});
 }
 function qcClose(force){
@@ -180,6 +181,7 @@ function qcReviewBody(){
       (d.promiseQuote?'<p class="qc-why ok">'+icon('sparkle','sm')+' From: “'+esc(d.promiseQuote)+'”</p>':'<p class="qc-why">No commitment found'+(hasT?' in the transcript':'')+'.</p>')+
       '<p class="qc-why" id="qc-promise-owner">'+(primary?'Linked to '+esc(primary.name):'Needs a contact')+'</p></div>'+
       '<label class="field"><span>Due date</span><input name="due" type="date" value="'+esc(d.due)+'"></label></div>'+
+    (typeof fcReviewBlock==='function'?'<section class="fc-review" id="fc-review" aria-label="Proposed forecast updates">'+fcReviewBlock(qc.projectId, d.fcText)+'</section>':'')+
     '<label class="field"><span>Who can see this?</span><select name="visibility">'+[['private','Only me (private)'],['manager','Managers only'],['team','Team shared']].map(([v,l])=>'<option value="'+v+'" '+(d.visibility===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+
     (qc.blob?'<label class="checkline"><input type="checkbox" name="keepAudio"> <span>Download a copy of the audio recording to this device (LuMaCo does not keep it).</span></label>':'')+
     '<p class="small muted">Saving files this to Meetings &amp; Recordings'+(qc.mode==='meeting'?', marks the calendar meeting as attended':'')+' and adds it to each selected contact\'s history.</p>'+
@@ -269,7 +271,7 @@ function qcAnalyze(transcript, typed){
     qc.title = 'Notes · '+(p ? p.name : names[0] || dateNice(today()));
   }
   qc.draft = {transcript, summary, promise:promise?.title||'', promiseQuote:promise?.quote||'', due:promise?.due||'',
-    visibility:qc.draft?.visibility||'private', found, recent, why};
+    visibility:qc.draft?.visibility||'private', found, recent, why, fcText:text};   // fcText: what the forecast proposals are read from
 }
 function qcToReview(){
   if(qc.mode==='notes') qc.title = document.getElementById('qc-title-in')?.value.trim() || qc.title;
@@ -322,11 +324,12 @@ function qcSave(form){
   let names = people.map(c=>c.name);
   let where = names.length ? 'Meetings & Recordings and the history for '+tiList(names) : 'Meetings & Recordings';
   let label = qc.mode==='meeting' ? 'Meeting' : 'Notes';
+  let forecastNote = typeof fcApplyFromCapture==='function' ? fcApplyFromCapture(rec.projectId, qc.draft?.fcText||'', {title:rec.title, privateNote:rec.visibility==='private'}) : '';
   persist();
   let url = qc.blobUrl; qc.blobUrl = null;
   qcClose(true);
   if(url) setTimeout(()=>URL.revokeObjectURL(url), 4000);
-  toast(label+' saved to '+where+'.');
+  toast(label+' saved to '+where+'.'+forecastNote);
 }
 function qcSimulateMeeting(){
   let start = new Date(Date.now()+5*60e3);
@@ -383,7 +386,10 @@ document.addEventListener('change', e=>{
     let owner = document.getElementById('qc-promise-owner'), p = contact(qc.selected[0]);
     if(owner) owner.textContent = p ? 'Linked to '+p.name : 'Needs a contact';
   }
-  if(e.target.id==='qc-project') qc.projectId = e.target.value;
+  if(e.target.id==='qc-project'){
+    qc.projectId = e.target.value;
+    if(typeof fcRefreshReview==='function'){fcSkipped.clear(); fcRefreshReview()}
+  }
 }, true);
 // Close the contact picker when clicking elsewhere.
 document.addEventListener('click', e=>{

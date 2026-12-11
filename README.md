@@ -38,7 +38,13 @@ If Node.js is available, check syntax of the extracted frontend scripts:
 
 ```bash
 node tests/frontend-smoke.cjs
+node tests/smoke-workflows.cjs
+node tests/forecast.test.cjs
 ```
+
+### Revenue forecast (demo)
+
+**My Forecast** and **Manager View → Forecast** project revenue from fictional pursuits: contract value × stage odds, spread evenly over the expected months. A reviewed meeting note can propose a stage, value, start or duration change; nothing changes until the pursuit's owner approves it. Private pursuits never reach the manager, and a quote from a private note stays with its author. The stage odds (10 / 30 / 75 / 100%) are placeholders to confirm with a real user. Code: `frontend/scripts/12-forecast.js`.
 
 To edit the UI, change files under `frontend/` and refresh the browser. No build system is required. The startup server serves static files and a small API.
 
